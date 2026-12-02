@@ -10,7 +10,7 @@ export default function VideoSection({ videoStatus, generatedImageUrl, hasProduc
   } else if (videoStatus?.status === 'failed') {
     videoMessage = 'Video üretilemedi.';
   } else if (!hasVideoJob && analysisCompleted) {
-    videoMessage = hasProductImage
+    videoMessage = hasProductImage || generatedImageUrl
       ? 'Video üretimi başlatılamadı.'
       : 'Kaynak ürün görseli bulunamadığı için video üretimi başlatılamadı.';
   }

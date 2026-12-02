@@ -1,6 +1,6 @@
 import express from 'express';
 import { supabase } from '../supabase/client.js';
-import { scrapeProductPage, scrapeCompetitorPages } from '../scrapers/scrapedo.js';
+import { normalizeProductImage, scrapeProductPage, scrapeCompetitorPages } from '../scrapers/scrapedo.js';
 import { analyzeWithWiro } from '../agents/wiro.js';
 import { generateProductImage, startVideoGeneration } from '../generators/fal.js';
 
@@ -75,9 +75,9 @@ async function processAnalysis(id, url) {
 
     if (error) {
       console.error(`[analysis:${id}] Previous product image lookup failed:`, error.message);
-    } else if (previous?.product_image) {
-      productImage = previous.product_image;
-      videoProductName = previous.product_name;
+    } else {
+      productImage = normalizeProductImage(previous?.product_image, url);
+      if (productImage) videoProductName = previous.product_name || videoProductName;
     }
   }
 
@@ -168,6 +168,21 @@ async function processAnalysis(id, url) {
       console.log(`[fal] Image generated: ${generatedImageUrl}`);
     } catch (err) {
       console.error('[fal] Image failed:', err.message);
+    }
+  }
+
+  // Kaynak sayfada ürün görseli yoksa üretilen AI görselini video için yedek
+  // olarak kullan. Kaynak görselle iş zaten başladıysa ikinci bir iş oluşturma.
+  if (!falVideoRequestId && generatedImageUrl) {
+    try {
+      falVideoRequestId = await startVideoGeneration(generatedImageUrl, p.name || videoProductName);
+      await db({
+        generated_image_url: generatedImageUrl,
+        fal_video_request_id: falVideoRequestId,
+      });
+      console.log(`[fal] Video job started with generated image: ${falVideoRequestId}`);
+    } catch (err) {
+      console.error(`[analysis:${id}] fal video fallback start failed:`, err.status, err.body?.type || err.message);
     }
   }
 

@@ -7,6 +7,7 @@ const STOCK = { in_stock: 'Stokta var', low_stock: 'Az kaldı', out_of_stock: 'T
 const RECOMMENDATION = { sat: ['Satışa uygun', C.blue], dikkatli_ol: ['Temkinli ilerle', C.plum], satma: ['Şimdilik bekle', C.coral] };
 const SCORE_LABEL = { competition: 'Rekabet', profitMargin: 'Kâr marjı', demand: 'Talep' };
 const PAGE = { width: 794, height: 1123, contentHeight: 963 };
+const COVER_IMAGE = { width: 658, height: 248 };
 
 function esc(value) {
   return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
@@ -27,6 +28,42 @@ function heading(index, title, description) { return `<div class="section-headin
 function metric(label, value, detail = '') { return `<div class="metric"><span>${esc(label)}</span><strong>${esc(value)}</strong>${detail ? `<small>${esc(detail)}</small>` : ''}</div>`; }
 function textCard(label, value, accent = '') { return value ? block(`<div class="text-card ${accent}"><h3>${esc(label)}</h3><p>${esc(value)}</p></div>`) : ''; }
 
+function loadCoverImage(url) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    const timeout = setTimeout(() => finish(reject, new Error('Kapak görseli yüklenemedi.')), 4000);
+    function finish(callback, value) {
+      clearTimeout(timeout);
+      image.onload = image.onerror = null;
+      callback(value);
+    }
+    image.crossOrigin = 'anonymous';
+    image.onload = () => finish(resolve, image);
+    image.onerror = () => finish(reject, new Error('Kapak görseli yüklenemedi.'));
+    image.src = url;
+  });
+}
+
+async function prepareCoverImage(analysis) {
+  const urls = new Set([analysis.generated_image_url, analysis.product_image].map(safeUrl).filter(Boolean));
+  for (const url of urls) {
+    try {
+      const image = await loadCoverImage(url);
+      const scale = Math.min(COVER_IMAGE.width / image.naturalWidth, COVER_IMAGE.height / image.naturalHeight);
+      const width = Math.max(1, Math.round(image.naturalWidth * scale));
+      const height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width * 2;
+      canvas.height = height * 2;
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      return { src: canvas.toDataURL('image/png'), width, height };
+    } catch {
+      // Try the next image. The report can still be exported without one.
+    }
+  }
+  return null;
+}
+
 function normalizeSignals(signals = {}) {
   return {
     praises: signals.topPraises?.length ? signals.topPraises : (signals.whatTheyLove || []).map(feature => ({ feature })),
@@ -40,7 +77,7 @@ function collectSources(analysis, signals) {
   return [...new Set(candidates.map(safeUrl).filter(Boolean))];
 }
 
-function buildBlocks(analysis) {
+function buildBlocks(analysis, coverImage, videoUrl) {
   const score = Number(analysis.sell_score);
   const scoreReady = analysis.sell_score !== null && analysis.sell_score !== undefined && Number.isFinite(score);
   const recommendation = RECOMMENDATION[analysis.sell_recommendation] || RECOMMENDATION.dikkatli_ol;
@@ -52,7 +89,11 @@ function buildBlocks(analysis) {
   const sources = collectSources(analysis, signals);
   const blocks = [];
 
-  blocks.push(block(`<div class="cover-kicker">ÜRÜN ANALİZ RAPORU</div><h1>${esc(analysis.product_name || analysis.query || 'Ürün analizi')}</h1><div class="cover-meta"><span>${esc(marketplace(analysis.source_marketplace))}</span><span>${esc(dateLabel(analysis.created_at))}</span><span>Rapor no: ${esc(String(analysis.id || '').slice(0, 8).toUpperCase() || '—')}</span></div>`, 'cover'));
+  const coverMedia = coverImage
+    ? `<div class="cover-image"><img src="${esc(coverImage.src)}" width="${coverImage.width}" height="${coverImage.height}" alt=""></div>`
+    : '';
+  const videoLink = videoUrl ? '<span class="cover-video">Ürün videosunu izle ↗</span>' : '';
+  blocks.push(block(`<div class="cover-kicker">ÜRÜN ANALİZ RAPORU</div><h1>${esc(analysis.product_name || analysis.query || 'Ürün analizi')}</h1><div class="cover-meta"><span>${esc(marketplace(analysis.source_marketplace))}</span><span>${esc(dateLabel(analysis.created_at))}</span><span>Rapor no: ${esc(String(analysis.id || '').slice(0, 8).toUpperCase() || '—')}</span></div>${coverMedia}${videoLink}`, 'cover'));
   blocks.push(block(`<div class="decision"><div class="score" style="--score-color:${recommendation[1]}"><span>Satış skoru</span><strong>${scoreReady ? esc(score) : '—'}<small>/100</small></strong></div><div class="decision-copy"><span class="decision-label" style="color:${recommendation[1]}">${esc(recommendation[0])}</span><h2>Yönetici özeti</h2><p>${esc(analysis.ai_analysis?.marketPosition || content.marketPosition || 'Ürün; fiyat, rekabet, talep ve müşteri sinyalleri birlikte değerlendirilerek puanlanmıştır.')}</p></div></div>`));
   blocks.push(block(`${heading('01', 'Ürün özeti', 'Kaynak ürüne ait temel ticari göstergeler')}<div class="metrics-grid">${metric('Güncel fiyat', money(analysis.current_price), analysis.original_price ? `Liste: ${money(analysis.original_price)}` : '')}${metric('Stok durumu', STOCK[analysis.stock_status] || text(analysis.stock_status))}${metric('Puan', analysis.rating ? `${Number(analysis.rating).toFixed(1)} / 5` : 'Belirtilmedi', analysis.review_count ? `${number(analysis.review_count)} yorum` : '')}${metric('Pazaryeri', marketplace(analysis.source_marketplace), analysis.discount_percent ? `%${analysis.discount_percent} indirim` : '')}</div>`));
 
@@ -100,6 +141,7 @@ function styles() {
     .pdf-report-root,.pdf-report-root *{box-sizing:border-box}.pdf-report-root{position:fixed;z-index:-9999;top:0;left:-10000px;width:${PAGE.width}px;color:${C.ink};font-family:Arial,"Helvetica Neue",sans-serif;font-size:14px;line-height:1.45}
     .pdf-page{position:relative;width:${PAGE.width}px;height:${PAGE.height}px;overflow:hidden;background:#fff;padding:72px 68px 88px}.page-accent{position:absolute;top:0;left:0;right:0;height:12px;background:${C.peach}}.page-brand{position:absolute;top:34px;left:68px;color:${C.plum};font-size:12px;font-weight:800;letter-spacing:1.6px}.page-footer{position:absolute;bottom:32px;left:68px;right:68px;padding-top:11px;border-top:1px solid ${C.border};display:flex;justify-content:space-between;color:${C.muted};font-size:10px}.page-content{height:${PAGE.contentHeight}px}.report-block{margin:0 0 18px}
     .cover{padding-top:18px;padding-bottom:8px;border-bottom:1px solid ${C.border}}.cover-kicker{color:${C.rose};font-size:11px;font-weight:800;letter-spacing:2.2px;margin-bottom:12px}.cover h1{margin:0;max-width:620px;font-size:31px;line-height:1.18;letter-spacing:-.7px}.cover-meta{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:18px;color:${C.muted};font-size:11px}
+    .cover-image{display:flex;justify-content:center;align-items:center;min-height:${COVER_IMAGE.height}px;margin-top:16px;background:${C.surface};border-radius:12px;overflow:hidden}.cover-image img{display:block}.cover-video{display:inline-block;margin:12px 0 4px;padding:8px 12px;border-radius:6px;background:${C.peach};color:${C.ink};font-size:12px;font-weight:700;text-decoration:underline}
     .decision{display:grid;grid-template-columns:158px 1fr;gap:26px;padding:24px;border:1px solid ${C.border};border-radius:16px;background:${C.surface}}.score{border-right:1px solid ${C.border}}.score>span{display:block;color:${C.muted};font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1px}.score>strong{display:block;color:var(--score-color);font-size:48px;line-height:1.1;margin-top:7px}.score small{color:${C.muted};font-size:15px}.decision-label{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:1.2px}.decision-copy h2{margin:5px 0 6px;font-size:18px}.decision-copy p{margin:0;color:${C.muted};font-size:12px}
     .section-heading{display:flex;align-items:flex-start;gap:13px;margin:8px 0 14px}.section-heading>span{display:flex;width:32px;height:32px;align-items:center;justify-content:center;flex:0 0 auto;border-radius:9px;background:${C.peach};color:${C.plum};font-size:10px;font-weight:800}.section-heading h2{margin:0;font-size:18px;line-height:1.2}.section-heading p{margin:3px 0 0;color:${C.muted};font-size:10.5px}
     .metrics-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.metrics-grid.three{grid-template-columns:repeat(3,1fr)}.metric{min-height:76px;padding:13px;border:1px solid ${C.border};border-radius:11px}.metric>span{display:block;color:${C.muted};font-size:9.5px;text-transform:uppercase;letter-spacing:.65px}.metric>strong{display:block;margin-top:6px;font-size:14px;line-height:1.2}.metric>small{display:block;margin-top:4px;color:${C.muted};font-size:9px}
@@ -119,12 +161,12 @@ function createPage(root, title, pageNumber) {
   return page.querySelector('.page-content');
 }
 
-function createReport(analysis) {
+function createReport(analysis, coverImage, videoUrl) {
   const root = document.createElement('div'); root.className = 'pdf-report-root';
   const style = document.createElement('style'); style.textContent = styles(); root.appendChild(style); document.body.appendChild(root);
   const title = analysis.product_name || analysis.query || 'Ürün analizi';
   let pageNumber = 1; let content = createPage(root, title, pageNumber);
-  buildBlocks(analysis).forEach(html => {
+  buildBlocks(analysis, coverImage, videoUrl).forEach(html => {
     const template = document.createElement('template'); template.innerHTML = html.trim(); const element = template.content.firstElementChild; content.appendChild(element);
     if (content.scrollHeight > content.clientHeight) { content.removeChild(element); pageNumber += 1; content = createPage(root, title, pageNumber); content.appendChild(element); }
   });
@@ -133,17 +175,36 @@ function createReport(analysis) {
 
 function filename(value) { return text(value, 'saasbridge-analiz').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).toLowerCase() || 'saasbridge-analiz'; }
 
-export async function exportAnalysisPDF(analysis, requestedFilename = 'saasbridge-analiz') {
+export async function exportAnalysisPDF(analysis, requestedFilename = 'saasbridge-analiz', { videoUrl } = {}) {
   if (!analysis) throw new Error('PDF oluşturmak için analiz verisi bulunamadı.');
   let report;
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const linkUrl = safeUrl(analysis.generated_video_url) || safeUrl(videoUrl);
   try {
-    report = createReport(analysis);
+    const coverImage = await prepareCoverImage(analysis);
+    report = createReport(analysis, coverImage, linkUrl);
     const pages = [...report.querySelectorAll('.pdf-page')];
     for (let index = 0; index < pages.length; index += 1) {
       if (index > 0) pdf.addPage();
-      const canvas = await html2canvas(pages[index], { backgroundColor: '#FFFFFF', scale: 1.5, useCORS: true, logging: false });
-      pdf.addImage(canvas.toDataURL('image/jpeg', .94), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+      const page = pages[index];
+      const canvas = await html2canvas(page, { backgroundColor: '#FFFFFF', scale: 1.5, useCORS: true, logging: false });
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      pdf.addImage(canvas.toDataURL('image/jpeg', .94), 'JPEG', 0, 0, pageWidth, pageHeight, undefined, 'FAST');
+      const link = page.querySelector('.cover-video');
+      if (link && linkUrl) {
+        const pageRect = page.getBoundingClientRect();
+        const linkRect = link.getBoundingClientRect();
+        const scaleX = pageWidth / pageRect.width;
+        const scaleY = pageHeight / pageRect.height;
+        pdf.link(
+          (linkRect.left - pageRect.left) * scaleX,
+          (linkRect.top - pageRect.top) * scaleY,
+          linkRect.width * scaleX,
+          linkRect.height * scaleY,
+          { url: linkUrl },
+        );
+      }
     }
     pdf.save(`${filename(requestedFilename)}-${new Date().toISOString().slice(0, 10)}.pdf`);
   } finally { report?.remove(); }

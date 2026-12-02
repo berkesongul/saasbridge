@@ -32,7 +32,7 @@ export async function scrapeProductPage(url) {
     title: $('meta[property="og:title"]').attr('content')?.trim()
       || $('meta[name="twitter:title"]').attr('content')?.trim()
       || $('title').first().text().trim(),
-    image: extractOgImage(html),
+    image: extractProductImage($, url),
   };
 }
 
@@ -81,31 +81,57 @@ function getTargets(excludeMarketplace, productName) {
   ].filter(t => t.marketplace !== excludeMarketplace);
 }
 
-// Extract product image — tries og:image, twitter:image, JSON-LD, then first product img
-function extractOgImage(html) {
-  if (!html) return null;
+export function normalizeProductImage(value, pageUrl) {
+  if (typeof value !== 'string' || !value.trim()) return null;
 
-  // og:image (her iki sırada da çalışır)
-  const og = html.match(/property=["']og:image["'][^>]*content=["']([^"']+)["']/i)
-    || html.match(/content=["']([^"']+)["'][^>]*property=["']og:image["']/i);
-  if (og?.[1] && og[1].startsWith('http')) return og[1];
+  const decoded = value.trim().replace(/\\u002f|\\\//gi, '/').replace(/\\u0026/gi, '&');
+  if (decoded.includes('\\')) return null;
 
-  // twitter:image
-  const tw = html.match(/name=["']twitter:image["'][^>]*content=["']([^"']+)["']/i)
-    || html.match(/content=["']([^"']+)["'][^>]*name=["']twitter:image["']/i);
-  if (tw?.[1] && tw[1].startsWith('http')) return tw[1];
+  try {
+    const url = new URL(decoded, pageUrl);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+    if (/(?:^|[\/_.-])(?:marketing|banner|logo|placeholder)(?:[\/_.-]|$)/i.test(decodeURIComponent(url.pathname))) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
 
-  // JSON-LD image
-  const jl = html.match(/"image"\s*:\s*"(https?:[^"]+)"/);
-  if (jl?.[1]) return jl[1];
+function findProductImage(node, pageUrl) {
+  if (Array.isArray(node)) {
+    for (const entry of node) {
+      const image = findProductImage(entry, pageUrl);
+      if (image) return image;
+    }
+    return null;
+  }
+  if (!node || typeof node !== 'object') return null;
+  if ([node['@type']].flat().includes('Product')) {
+    for (const entry of [node.image].flat()) {
+      const value = typeof entry === 'string' ? entry : entry?.contentUrl || entry?.url;
+      const image = normalizeProductImage(value, pageUrl);
+      if (image) return image;
+    }
+  }
+  return findProductImage(node['@graph'], pageUrl) || findProductImage(node.mainEntity, pageUrl);
+}
 
-  // Trendyol CDN image
-  const ty = html.match(/https:\/\/cdn\.dsmcdn\.com\/[^"'\s]+\.jpg/);
-  if (ty?.[0]) return ty[0];
+function extractProductImage($, pageUrl) {
+  for (const script of $('script[type="application/ld+json"]')) {
+    let data;
+    try {
+      data = JSON.parse($(script).text());
+    } catch {
+      continue;
+    }
+    const image = findProductImage(data, pageUrl);
+    if (image) return image;
+  }
 
-  // HB image
-  const hb = html.match(/https:\/\/productimages\.hepsiburada\.net\/[^"'\s]+/);
-  if (hb?.[0]) return hb[0];
-
+  const metadata = $('meta[property="og:image"], meta[name="twitter:image"]');
+  for (const tag of metadata) {
+    const image = normalizeProductImage($(tag).attr('content'), pageUrl);
+    if (image) return image;
+  }
   return null;
 }

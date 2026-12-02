@@ -87,7 +87,9 @@ export default function Analysis() {
   const handleExportPDF = async () => {
     setExporting(true);
     try {
-      await exportAnalysisPDF(analysis, `saasbridge-${analysis?.product_name || id}`);
+      await exportAnalysisPDF(analysis, `saasbridge-${analysis?.product_name || id}`, {
+        videoUrl: displayedVideoStatus?.status === 'completed' ? displayedVideoStatus.videoUrl : null,
+      });
     } catch (error) {
       console.error('PDF export error:', error);
       window.alert('PDF oluşturulamadı. Lütfen tekrar deneyin.');

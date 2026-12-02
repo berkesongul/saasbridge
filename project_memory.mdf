@@ -2,6 +2,23 @@
 
 Bu dosya kullanıcı talepleri sonrasında yapılan işleri ve devam eden tasarım/teknik kararları kaydeder.
 
+## 2026-12-02 — Geçersiz kaynak görsel nedeniyle video hatası
+
+- MSI monitör analizinde fal.ai, JSON kaçışları içeren Trendyol pazarlama banner’ı adresini `422 file_download_error` ile reddetti.
+- Kaynak görsel seçimi ürün JSON-LD ve paylaşım meta etiketleriyle sınırlandı. Kaçışlar çözülür, banner yolları elenir, eski kayıtlar da aynı kontrolden geçer.
+- Aynı MSI analizinin AI görseliyle yeni video üretildi. MP4 adresi HTTP 200 döndürdü ve video mevcut analiz kaydına kaydedildi.
+
+## 2026-12-02 — Video için üretilen görsel yedeği
+
+- Kaynak ürün görseli bulunamazsa analiz sonunda üretilen AI ürün görseli video işinin `image_url` girdisi olarak kullanılır.
+- Kaynak görselle video işi daha önce başladıysa ikinci bir video işi oluşturulmaz.
+- AI görseli mevcutken video başlatma başarısız olursa arayüz artık yanıltıcı biçimde kaynak görselin bulunamadığını söylemez.
+
+## 2026-12-02 — PDF kapak görseli ve video bağlantısı
+
+- PDF kapağında üretilen ürün görseli veya kaynak ürün görseli gösterilir. Görsel yüklenemezse rapor indirilebilir.
+- Hazır video adresi analiz kaydından veya ekrandaki video durumundan alınır ve PDF kapağına tıklanabilir bağlantı olarak eklenir.
+
 ## 2026-12-02 — Header marka adı
 
 - Ana sayfa header alanında logo yanındaki `SaasBridge` metni `autoship` olarak güncellendi.
